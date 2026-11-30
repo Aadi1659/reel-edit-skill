@@ -4,3 +4,6 @@ reels/
 *.mp4
 *.mov
 *.MOV
+skills/reel-edit/scripts/gaze
+skills/reel-edit/scripts/stab
+__pycache__/

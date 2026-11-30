@@ -6,7 +6,9 @@ Record yourself talking to the camera. Drop the clips into Claude Code, say **"e
 What it does, step by step:
 
 - **prep**: iPhone HDR (HLG) to normal SDR, 30 fps, a cinematic grade; your voice stays raw
-- **recut**: removes dead air and retakes but keeps every sentence whole, with soft joins, then levels the voice to -14 LUFS
+- **precise cut**: one clean take per line, inner pauses out, whole word endings kept, frame-exact joins with no jitter,
+  checked by transcribing every line (`edgecheck.py`, `verify.py`, `precut.py`, `facefix.py`). Voice levelled to -14 LUFS
+- **recut**: the gentle alternative that keeps every sentence and its pauses whole, with soft joins
 - **logos**: fetches the real app icons of the tools you mention (App Store artwork or the product's own site logo)
 - **words**: Whisper word timings, so every word on screen lands exactly when you say it
 - **edit**: big serif kinetic type over your face, plus cutaways (real screenshots in a card, logo statements)
@@ -16,10 +18,11 @@ Built on [HyperFrames](https://github.com/heygen-com/hyperframes) (HTML to video
 
 ## Install
 
-You need: **macOS** (the HDR step uses Swift), **Claude Code**, **ffmpeg**, **Node 18+**, **Python 3**.
+You need: **macOS** (the HDR and gaze steps use Swift), **Claude Code**, **ffmpeg**, **Node 18+**, **Python 3**, and
+**whisper-cpp** for the verify step.
 
 ```bash
-brew install ffmpeg node
+brew install ffmpeg node whisper-cpp
 git clone https://github.com/Aadi1659/reel-edit-skill
 mkdir -p ~/.claude/skills && cp -R reel-edit-skill/skills/reel-edit ~/.claude/skills/
 ```
@@ -37,7 +40,11 @@ You can also run the steps yourself:
 R=~/.claude/skills/reel-edit/scripts/reel.py
 python3 $R new    reels/reel-01
 python3 $R prep   reels/reel-01 /path/IMG_1234.MOV
-python3 ~/.claude/skills/reel-edit/scripts/recut.py reels/reel-01 --speed 1.05 --maxtail 0.7
+S=~/.claude/skills/reel-edit/scripts
+python3 $S/edgecheck.py reels/reel-01 --takes "1.2-4.8,6.0-9.5"   # one range per line, source seconds
+python3 $S/verify.py    reels/reel-01 --scan  "1.2-4.8,6.0-9.5"
+python3 $S/precut.py    reels/reel-01 --takes "1.2-4.8,6.0-9.5" --run
+python3 $S/verify.py    reels/reel-01 --output
 python3 $R words  reels/reel-01
 python3 $R render reels/reel-01 reel-01
 ```

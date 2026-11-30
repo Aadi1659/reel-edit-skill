@@ -1,6 +1,6 @@
 ---
 name: reel-edit
-description: Edit a recorded face-cam reel (Instagram Reels / Shorts / TikTok, 1080x1920) in an editorial style - HDR->SDR, grade, dead-air cut, word-synced Instrument Serif kinetic type, real-screenshot cutaways, SFX, render. Use when the user drops new clips/.MOV files to edit, says "edit reel N", "edit this reel", "make the video", or wants a reel rendered from footage and a script.
+description: Edit a recorded face-cam reel (Instagram Reels / Shorts / TikTok, 1080x1920) in an editorial style - HDR->SDR, grade, verified precise cut (one clean take per line, whole word endings, frame-exact joins), word-synced Instrument Serif kinetic type, real-screenshot cutaways, SFX, render. Use when the user drops new clips/.MOV files to edit, says "edit reel N", "edit this reel", "make the video", or wants a reel rendered from footage and a script.
 ---
 
 # Reel edit (editorial style, cheap path)
@@ -25,13 +25,53 @@ P=./reels/reel-NN                              # one project per reel
 ```bash
 python3 $R new   $P                                  # template: index.html, type/card/statement scenes, fonts; downloads logos + sfx
 python3 $R prep  $P "/path/IMG_1.MOV" [more clips]   # HLG->SDR (swift), 1080x1920 30fps, cinematic grade; voice stays RAW
-python3 ~/.claude/skills/reel-edit/scripts/recut.py $P --speed 1.05 --maxtail 0.7   # gentle cut: whole sentences (recommended)
+# pick one range per line (see "Precise cut" below), then:
+python3 $S/edgecheck.py $P --takes "a-b,c-d,..."     # voice level -> suggested --th; phone jolts at range edges
+python3 $S/verify.py    $P --scan  "a-b,c-d,..."     # one clean attempt per range, nothing from the previous take
+python3 $S/precut.py    $P --takes "a-b,c-d,..." --run   # THE cut: edges + inner pauses, 1.2x, frame-exact face
+python3 $S/verify.py    $P --output                  # must PASS; read every line's first and last word
 python3 $R words $P                                  # Whisper on the CUT voice, onset-snapped -> edit/words.json (prints phrases)
-python3 ~/.claude/skills/reel-edit/scripts/logos.py $P gemini="Google Gemini|Google LLC" site=https://example.com   # real logos
+python3 $S/logos.py $P gemini="Google Gemini|Google LLC" site=https://example.com   # real logos
 ```
 
-`python3 $R cut $P` is the older tight cut (removes micro pauses, 1.12x). It is faster but can clip soft word endings;
-prefer `recut.py` unless the speaker wants a very punchy rhythm.
+(`S=~/.claude/skills/reel-edit/scripts`.) Other cuts: `recut.py $P --speed 1.05 --maxtail 0.7` is the gentle cut
+(whole sentences, pauses kept: calm talkers), `tighten.py` = the precise cut plus a look-away pass (Apple Vision gaze,
+macOS), `python3 $R cut $P` is the oldest tight cut and can clip soft word endings.
+
+## Precise cut (recommended)
+
+An agent cannot hear the edit, so the transcripts and numbers from these scripts are the listening pass.
+Every rule below came from an edit a creator sent back.
+
+1. **Pick one range per line, in play order.** Transcribe the raw voice per speech island (silencedetect, then Whisper on
+   each island alone; one Whisper run over a long mixed-language clip loops or truncates). Choose the best take of each
+   line. End a range at the NEXT utterance's start, not at a Whisper word end: precut trims it, and word end times are fuzzy.
+2. **One clean attempt per range.** People restart a line without stopping the recording, so one range can hold two
+   attempts back to back, or start on the previous take's last word. `verify.py --scan` transcribes 1.1 s windows and
+   the 0.8 s before each range and flags repeated word runs. A repeat inside one range: split it and keep the LAST full attempt.
+3. **Tight, but no micro cuts and no clipped endings.** `edgecheck.py` prints the voice level; precut's default
+   `--th` is the median minus 3 dB. Never set `--th` at or above the median, and never `--tail` below 0.12 s (both clip
+   soft endings). Make it tighter or looser only with `--minp` (0.2 s is a good default; 0.3 s feels relaxed). Aim for
+   about one join every 2 s; much more feels choppy.
+4. **Phone jolts at range edges.** A handheld phone jolts when the speaker reaches for it. `edgecheck.py --takes`
+   reports motion spikes (talking 1-5, gestures 8-13, jolts 20-50+) in the last second of each range and the first
+   0.3 s, with the end/start to use instead.
+5. **No jitter at joins.** A 1.2x retime can leave a stray in-between frame at a join, and a take can open with the
+   head still moving. `facefix.py` (run by precut) rebuilds `assets/face.mp4` frame-exact and freezes those frames.
+   Alternate a small punch (scale 1 / 1.07) on every jump cut.
+6. **Face/voice off by a few frames** (verify: "length off by -N frames"): pad the face with its last frame,
+   `ffmpeg -i assets/face.mp4 -vf tpad=stop_mode=clone:stop=N -c:v libx264 -crf 14 -an`, and verify again.
+7. **A re-cut moves every time.** Keep captions as per-line word lists. After a re-cut, re-run Whisper per output line
+   and take its word times only when the word count matches and the times rise; otherwise map the old times linearly
+   inside the line.
+8. **Mic breath pops:** `dewind.py edit/voice_src.wav out.wav --report` (80 Hz high-pass plus a short 200 Hz high-pass
+   only inside each pop), then cut again with the same ranges. The voice stays raw otherwise.
+9. **Order:** edgecheck -> verify --scan -> precut --run -> verify --output (PASS) -> pad face if needed -> words ->
+   build -> snap -> render -> transcribe the render's lines once more and check loudness (-14 LUFS).
+
+Whisper: `verify.py` and `tighten.py` use whisper-cli with the medium/small ggml models HyperFrames caches in
+`~/.cache/hyperframes/whisper/models/`. Both take `--lang` (default `hi`, for Hindi/Hinglish speech); `verify.py` also
+takes `--model`.
 
 - Pass raw clips from wherever they are. Several clips = joined in the order given.
 - **Words.** Whisper usually returns good word times (use them as they are). For mixed-language speech such as Hinglish it sometimes *translates* to English instead; `words` then prints a WARNING. In that case write what was actually said (e.g. Roman Hinglish, with punctuation at each phrase break; the English shows you what was said) to `edit/script.txt` and run `words $P --script $P/edit/script.txt`. That aligns the script to the real pauses and onsets, accurate to about 0.1 s on most phrases but up to about 0.6 s on rapid lists ("caption, reply, DMs"). Snap those moments and nudge `data-t` by hand.
@@ -61,7 +101,8 @@ These came from edits a creator sent back. Following them avoids the most common
 
 **Cut**
 1. Never cut a sentence short. Keep soft endings ("-s", trailing vowels) and the pauses inside a sentence; only remove
-   dead air between sentences and the retakes. Speed 1.05 at most. `recut.py` does this; `--add` / `--cut` / `--drop`
+   dead air between sentences and the retakes. With the gentle `recut.py`, speed 1.05 at most (the precise cut runs
+   1.2x because it verifies every ending). `recut.py` `--add` / `--cut` / `--drop`
    take SOURCE seconds (one comma list per flag).
 2. Before building, transcribe every kept span on its own and check its last word. If a take trails off, use another take.
 3. Fade every join (40 ms in / 80 ms out). Extend an end only while the voice is still going; stop at real silence
@@ -82,6 +123,17 @@ These came from edits a creator sent back. Following them avoids the most common
     fail `check`; draw emoji with Twemoji SVGs.
 11. Every claim on screen must be true on the day you post. Put limits on screen ("50 free credits/day"); if a price
     can't be confirmed, don't call it free.
+12. Show the main topic's logo from frame 0 (it is the cover), not timed to the spoken word. Secondary tools pop in on
+    their word.
+13. Keep text in front of the face. Text placed behind the head with a person cut-out is hard to read on a phone.
+
+**B-roll (a phone filming a laptop, screen recordings)**
+14. Play handheld B-roll at real speed (1.0x) and don't stabilize it: speeding it up or running ffmpeg `deshake` made the
+    shake far worse. Instead pick the calmest window: `swiftc -O scripts/stab.swift -o scripts/stab`, then
+    `scripts/stab <clip> /tmp/x.mp4 <start> <dur> 18 1 measure` prints its jitter.
+15. Make a 15 fps frame strip across every B-roll piece and drop blank screens, whip pans and motion-blur swipes.
+16. Join face and B-roll frame-exact (`fps=30,trim=end_frame=N` per piece) so the face after the B-roll stays in lip sync.
+17. Blur the browser tab bar and bookmarks on every screen shot, and check every screen frame for emails, names and chats.
 
 ## Optional layout: face-down window
 
