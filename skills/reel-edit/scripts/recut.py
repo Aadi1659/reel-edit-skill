@@ -14,6 +14,7 @@ ap.add_argument("project"); ap.add_argument("--th", type=float, default=-29); ap
 ap.add_argument("--pre", type=float, default=0.12); ap.add_argument("--post", type=float, default=0.3)
 ap.add_argument("--speed", type=float, default=1.05); ap.add_argument("--minlen", type=float, default=0.25)
 ap.add_argument("--add", default="", help="extra source ranges to keep, a-b,c-d"); ap.add_argument("--drop", default="", help="source ranges to remove")
+ap.add_argument("--order", action="store_true", help="keep --add ranges in the given order (lines picked from several takes)")
 ap.add_argument("--cut", default="", help="source ranges cut out of kept spans, even mid-span")
 ap.add_argument("--maxtail", type=float, default=0.0, help="smart tail: hold up to this long after a phrase until silence")
 ap.add_argument("--silence", type=float, default=-37.0, help="level counted as silence for the smart tail")
@@ -53,7 +54,7 @@ for r in filter(None, a.add.split(",")):
     p, q = map(float, r.split("-")); keep.append([p, q])
 for r in filter(None, a.drop.split(",")):
     p, q = map(float, r.split("-")); keep = [s for s in keep if not (s[0] >= p - 0.05 and s[1] <= q + 0.05)]
-keep.sort()
+if not a.order: keep.sort()
 
 
 def smart_tail(e):
@@ -69,7 +70,7 @@ def smart_tail(e):
 spans = []
 for s, e in keep:
     x0, y = max(0, s - a.pre), min(END, max(e + a.post, smart_tail(e)) if a.maxtail else e + a.post)
-    if spans and x0 <= spans[-1][1]: spans[-1][1] = max(spans[-1][1], y)
+    if spans and x0 <= spans[-1][1] and x0 >= spans[-1][0]: spans[-1][1] = max(spans[-1][1], y)
     else: spans.append([round(x0, 3), round(y, 3)])
 
 for r in filter(None, a.cut.split(",")):   # subtract source ranges from the padded spans (trims inside a sentence)
